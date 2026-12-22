@@ -1,0 +1,60 @@
+{
+  "name": "CloudRescue AI — Approval via Gmail",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "cloudrescue-approval",
+        "options": { "rawBody": true },
+        "responseMode": "responseNode"
+      },
+      "id": "webhook",
+      "name": "Webhook (CloudRescue)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 300],
+      "webhookId": "cloudrescue-approval"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify HMAC signature from CloudRescue\nconst crypto = require('crypto');\nconst secret = $env.N8N_HMAC_SECRET; // set this env var in n8n to match your Lovable N8N_HMAC_SECRET\nconst raw = $input.first().binary?.data?.data\n  ? Buffer.from($input.first().binary.data.data, 'base64').toString('utf8')\n  : JSON.stringify($input.first().json);\nconst sigHeader = $input.first().json.headers?.['x-cloudrescue-signature']\n  || $('Webhook (CloudRescue)').first().json.headers?.['x-cloudrescue-signature'];\nconst expected = crypto.createHmac('sha256', secret).update(raw).digest('hex');\nif (!sigHeader || sigHeader !== expected) {\n  throw new Error('Invalid CloudRescue signature');\n}\nconst body = typeof $input.first().json.body === 'string'\n  ? JSON.parse($input.first().json.body)\n  : $input.first().json.body || $input.first().json;\nreturn [{ json: body }];"
+      },
+      "id": "verify",
+      "name": "Verify Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "sendTo": "ops-oncall@example.com",
+        "subject": "=[CloudRescue {{$json.incident.severity.toUpperCase()}}] {{$json.incident.title}}",
+        "emailType": "html",
+        "message": "=<div style=\"font-family:system-ui;max-width:640px;margin:auto;padding:24px;background:#0b0d10;color:#e6edf3;border-radius:12px\">\n  <h2 style=\"margin:0 0 8px\">🚨 {{$json.incident.title}}</h2>\n  <div style=\"color:#8b949e;font-size:12px;text-transform:uppercase;letter-spacing:.1em;margin-bottom:16px\">Severity: {{$json.incident.severity}} · RTO {{$json.incident.rto}} · RPO {{$json.incident.rpo}}</div>\n  <p><b>Root cause:</b> {{$json.incident.root_cause}}</p>\n  <p><b>Strategy:</b> {{$json.incident.strategy}}</p>\n  <h3>Proposed recovery actions</h3>\n  <ol>{{ $json.incident.actions.map(a => `<li><b>${a.title}</b> <code style=\"background:#161b22;padding:2px 6px;border-radius:4px\">${a.command}</code> <span style=\"color:#f59e0b\">(${a.risk} risk)</span></li>`).join('') }}</ol>\n  <div style=\"margin-top:24px\">\n    <a href=\"{{$json.approve_url}}\" style=\"background:#10b981;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600;margin-right:8px\">✅ APPROVE</a>\n    <a href=\"{{$json.reject_url}}\" style=\"background:#ef4444;color:#fff;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:600\">❌ REJECT</a>\n  </div>\n  <p style=\"color:#8b949e;font-size:11px;margin-top:24px\">Single-use HMAC links. Clicking opens the CloudRescue AI dashboard.</p>\n</div>",
+        "options": {}
+      },
+      "id": "gmail",
+      "name": "Gmail: Send Approval",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"ok\": true, \"emailed\": true, \"incidentId\": $('Verify Signature').first().json.incident.id }"
+      },
+      "id": "respond",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [920, 300]
+    }
+  ],
+  "connections": {
+    "Webhook (CloudRescue)": { "main": [[{ "node": "Verify Signature", "type": "main", "index": 0 }]] },
+    "Verify Signature":      { "main": [[{ "node": "Gmail: Send Approval", "type": "main", "index": 0 }]] },
+    "Gmail: Send Approval":  { "main": [[{ "node": "Respond 200", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}
